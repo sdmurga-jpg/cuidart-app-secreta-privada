@@ -98,6 +98,7 @@ button{font-family:inherit;cursor:pointer}
   <div class="ttl nun">Portal de Familiares<small id="who"></small></div>
   <div class="sp"></div>
   <button class="ib hide" id="b-notif"><i class="bi bi-bell-fill"></i> <span>Activar avisos</span></button>
+  <button class="ib hide" id="b-ntfy"><i class="bi bi-phone-vibrate-fill"></i> <span>Avisos en el celular</span></button>
   <button class="ib hide" id="b-out"><i class="bi bi-box-arrow-right"></i> Salir</button>
 </div></header>
 
@@ -204,6 +205,96 @@ function sysNotify(title,body,opt){
   }catch(e){ try{ new Notification(title,o); }catch(x){} }
 }
 
+/* ---------- avisos push gratuitos con ntfy.sh + alarma roja con "Ya lo vi" ---------- */
+var NTFY='https://ntfy.sh';
+function ntfyPrefix(){ /* ntfy queda desactivado salvo que se defina CUIDART_NTFY_PREFIX en firebase-config.js */
+  var p=window.CUIDART_NTFY_PREFIX; return (p&&/^[A-Za-z0-9_-]{6,30}$/.test(p))?p:'';
+}
+function ntfyTopic(kind,id){ var p=ntfyPrefix(); return p?(p+'-'+kind+(id?'-'+String(id).replace(/[^A-Za-z0-9_-]/g,''):'')):''; }
+function ntfyBase(page){ try{ return location.origin+location.pathname.replace(/[^\/]*$/,'')+page; }catch(e){ return ''; } }
+function ntfySend(topic,title,msg,prio,tags,page){
+  if(!topic||!window.fetch) return;
+  var o={topic:topic,title:String(title).slice(0,120),message:String(msg||'').slice(0,300),priority:prio||3,tags:tags||[]};
+  if(page){ var c=ntfyBase(page); if(/^https?:/.test(c)) o.click=c; }
+  try{ fetch(NTFY,{method:'POST',body:JSON.stringify(o)}).catch(function(){}); }catch(e){}
+}
+/* sirena (Web Audio) + vibración; se desbloquea con el primer toque del usuario */
+var audCtx=null, sirenT=null;
+function unlockAudio(){
+  try{
+    if(!audCtx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) audCtx=new AC(); }
+    if(audCtx&&audCtx.state==='suspended') audCtx.resume();
+  }catch(e){}
+}
+['pointerdown','touchstart','keydown','click'].forEach(function(ev){ document.addEventListener(ev,unlockAudio,{passive:true}); });
+function sirenStart(){
+  if(sirenT) return; var hi=false;
+  function tone(){
+    hi=!hi;
+    try{
+      if(audCtx&&audCtx.state==='running'){
+        var o=audCtx.createOscillator(), g=audCtx.createGain();
+        o.type='square'; o.frequency.value=hi?960:720; g.gain.value=0.12;
+        o.connect(g); g.connect(audCtx.destination); o.start(); o.stop(audCtx.currentTime+0.42);
+      }
+      if(navigator.vibrate) navigator.vibrate([300,100,300]);
+    }catch(e){}
+  }
+  tone(); sirenT=setInterval(tone,450);
+}
+function sirenStop(){ if(sirenT){ clearInterval(sirenT); sirenT=null; } try{ if(navigator.vibrate) navigator.vibrate(0); }catch(e){} }
+/* pantalla roja a pantalla completa. opts:{id,title,text,onAck} */
+var alarmUI={};
+function alarmShow(o){
+  if(alarmUI[o.id]) return;
+  var d=document.createElement('div'); d.id='alarm-'+o.id.replace(/[^\w-]/g,'');
+  d.setAttribute('data-alarm','1');
+  d.style.cssText='position:fixed;inset:0;z-index:99999;background:#b91c1c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;font-family:Nunito,system-ui,sans-serif;animation:alarmPulse 1s infinite';
+  d.innerHTML='<style>@keyframes alarmPulse{0%,100%{background:#b91c1c}50%{background:#ef4444}}</style>'+
+    '<div style="font-size:84px;line-height:1">🚨</div>'+
+    '<div style="font-size:30px;font-weight:900;line-height:1.15" data-t></div>'+
+    '<div style="font-size:18px;opacity:.95;line-height:1.4;max-width:420px" data-x></div>'+
+    (o.action?'<button data-act style="border:0;background:#16a34a;color:#fff;font-size:22px;font-weight:900;padding:20px 30px;border-radius:20px;cursor:pointer;font-family:inherit;max-width:90vw;box-shadow:0 6px 24px rgba(0,0,0,.35)"></button>':'')+
+    '<button data-ack style="border:0;background:#fff;color:#b91c1c;font-size:24px;font-weight:900;padding:20px 40px;border-radius:20px;cursor:pointer;margin-top:10px;font-family:inherit">✔ YA LO VI</button>'+
+    '<div style="font-size:13px;opacity:.85;max-width:380px">Al tocar “Ya lo vi” se detiene el sonido de esta alarma.</div>';
+  d.querySelector('[data-t]').textContent=o.title; d.querySelector('[data-x]').textContent=o.text||'';
+  d._uid=o.uid;
+  if(o.action){ var ab=d.querySelector('[data-act]'); ab.textContent=o.action.label; ab.onclick=function(){ try{ o.action.fn(); }catch(e){} }; }
+  d.querySelector('[data-ack]').onclick=function(){ alarmHide(o.id); try{ o.onAck&&o.onAck(); }catch(e){} };
+  document.body.appendChild(d); alarmUI[o.id]=d; unlockAudio(); sirenStart();
+}
+function alarmLabel(uid,label){
+  for(var k in alarmUI){ if(alarmUI[k]._uid===uid){ var b=alarmUI[k].querySelector('[data-act]'); if(b) b.textContent=label; } }
+}
+function alarmHide(id){
+  var d=alarmUI[id]; if(d){ try{ d.remove(); }catch(e){} delete alarmUI[id]; }
+  if(!Object.keys(alarmUI).length) sirenStop();
+}
+/* hoja con instrucciones para activar los avisos con la app cerrada */
+function ntfySheet(topic,quien){
+  var m=document.getElementById('ntfy-sheet'); if(m) m.remove();
+  m=document.createElement('div'); m.id='ntfy-sheet';
+  m.style.cssText='position:fixed;inset:0;z-index:99990;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Nunito,system-ui,sans-serif';
+  var ok=!!topic;
+  m.innerHTML='<div style="background:#fff;color:#0f1f35;border-radius:20px;max-width:420px;width:100%;padding:22px;max-height:92vh;overflow:auto">'+
+    '<div style="font-size:20px;font-weight:900;margin-bottom:6px">🔔 Avisos con la app cerrada</div>'+
+    '<div style="font-size:14px;line-height:1.5;color:#3a5068;margin-bottom:12px">Para '+(quien||'recibir alertas')+' aunque esta página esté cerrada, usá la app gratuita <b>ntfy</b>:</div>'+
+    (ok?'<ol style="font-size:14px;line-height:1.55;padding-left:20px;margin-bottom:12px">'+
+      '<li>Instalá <b>ntfy</b> (gratis): <a href="https://apps.apple.com/app/id1625396347" target="_blank" rel="noopener" style="color:#1a6bc4;font-weight:800">iPhone</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener" style="color:#1a6bc4;font-weight:800">Android</a></li>'+
+      '<li>Abrila, tocá <b>+</b> y pegá este nombre de tema (dejá el servidor ntfy.sh):</li></ol>'+
+      '<div style="background:#e8f2fd;border:2px dashed #93c5fd;border-radius:14px;padding:12px;text-align:center;font-weight:900;font-size:15px;word-break:break-all;color:#1d4ed8" id="nt-topic"></div>'+
+      '<button id="nt-copy" style="margin-top:8px;width:100%;border:0;background:#1a6bc4;color:#fff;border-radius:12px;padding:12px;font-weight:800;font-size:15px;cursor:pointer">Copiar nombre del tema</button>'+
+      '<div style="font-size:12.5px;color:#7a8ca3;line-height:1.5;margin-top:12px">Después aceptá las notificaciones de ntfy. Las alertas graves (caída, emergencia) se repiten cada 12 segundos hasta que alguien toque “Ya lo vi”. Este tema es solo para demo: no uses datos reales.</div>'
+     :'<div style="font-size:14px;color:#b91c1c">Falta configurar Firebase en firebase-config.js.</div>')+
+    '<button id="nt-close" style="margin-top:12px;width:100%;border:0;background:#f1f5f9;color:#3a5068;border-radius:12px;padding:12px;font-weight:800;font-size:15px;cursor:pointer">Cerrar</button></div>';
+  document.body.appendChild(m);
+  if(ok) m.querySelector('#nt-topic').textContent=topic;
+  m.querySelector('#nt-close').onclick=function(){ m.remove(); };
+  var c=m.querySelector('#nt-copy');
+  if(c) c.onclick=function(){ try{ navigator.clipboard.writeText(topic).then(function(){ c.textContent='¡Copiado! ✅'; }); }catch(e){ c.textContent='Copialo a mano'; } };
+}
+window.alarmLabel=alarmLabel; window.ntfyTopic=ntfyTopic; window.ntfySheet=ntfySheet;
+
 
 /* ---------- estado ---------- */
 var me=null, linked={}, pdata={}, pwatch={}, events=[], seenEv={}, loaded=false, sel=null, started=false;
@@ -251,7 +342,7 @@ function logout(){
 }
 function enter(u){
   me=u; $('who').textContent=u.nombre+' '+u.apellido+' · DNI '+dniFmt(u.dni);
-  $('b-out').classList.remove('hide'); paintNotifBtn();
+  $('b-out').classList.remove('hide'); if(ntfyPrefix()) $('b-ntfy').classList.remove('hide'); paintNotifBtn();
   $('w-hi').textContent='Hola, '+u.nombre; $('w-dni').textContent=dniFmt(u.dni);
   show('v-wait');
   if(started) return; started=true;
@@ -270,6 +361,7 @@ function addLink(uid){
   ref.on('value',function(s){
     var v=s.val(); if(!v){ return; }
     var isNew=!pdata[uid]; pdata[uid]=v;
+    if(isNew){ events.forEach(tryAlarm); }
     if(isNew&&loaded){ toast('👨‍👩‍👧 '+v.nombre+' te agregó como familiar'); sysNotify('CuidarT','👨‍👩‍👧 '+v.nombre+' te agregó como familiar',{always:true,tag:'link'}); }
     if(!sel) sel=uid;
     render();
@@ -305,12 +397,38 @@ function onEvent(s){
   var e=s.val(), k=s.key; if(!e||!e.uid||seenEv[k]) return; seenEv[k]=1;
   events.push({k:k,e:e,t:typeof e.ts==='number'?e.ts:Date.now()});
   if(events.length>300) events.shift();
+  tryAlarm(events[events.length-1]);
+  if(e.tipo==='caida_cancelada') (fallAl[e.uid]||[]).forEach(function(i){ alarmHide(i); });
   if(!loaded||!linked[e.uid]) return;
   var inf=evInfo(e); if(!inf||!inf.n) return;
   var who=pname(e.uid);
   toast((inf.i+' '+who+': '+inf.x).replace(who+': '+first(e.uid),who+': '+first(e.uid)));
   sysNotify('CuidarT · '+who,inf.i+' '+inf.x,{always:inf.lv===2,tag:'ev-'+e.tipo+'-'+e.uid,sticky:inf.lv===2});
   render();
+}
+var alarmsSeen={}, fallAl={};
+function tryAlarm(x){
+  var e=x.e; if((e.tipo!=='caida'&&e.tipo!=='emergencia')||!e.alarma||!me||!linked[e.uid]||!pdata[e.uid]) return;
+  if(Date.now()-x.t>10*60000) return;
+  var id=String(e.alarma); if(!/^[-\w]{1,40}$/.test(id)||alarmsSeen[id]) return; alarmsSeen[id]=1;
+  var who='f'+me.dni, ref=DB.ref('alarmas/'+id), fall=e.tipo==='caida', nm=pname(e.uid), shown=false;
+  (fallAl[e.uid]=fallAl[e.uid]||[]);
+  if(fall) fallAl[e.uid].push(id);
+  function show(){
+    if(shown) return; shown=true;
+    alarmShow({id:id,uid:e.uid,title:(fall?'CAÍDA · ':'EMERGENCIA · ')+nm,
+      text:(fall?'Avisó que sufrió una caída.':'¡Pidió ayuda ahora!')+' Comunicate con '+first(e.uid)+' de inmediato.',
+      onAck:function(){ ref.child('ack/'+who).set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }});
+  }
+  var h=function(s){
+    var st=s.val()||{};
+    if(st.cancel||Date.now()-x.t>10*60000){ alarmHide(id); try{ ref.off('value',h); }catch(z){} return; }
+    if(st.ack&&st.ack[who]){ alarmHide(id); return; }
+    show();
+  };
+  /* se muestra aunque la lectura de "alarmas" falle (reglas viejas) */
+  ref.once('value').then(function(s){ var v=s.val()||{}; if(!(v.cancel||(v.ack&&v.ack[who]))) show(); },show);
+  ref.on('value',h,function(){});
 }
 function paintNotifBtn(){
   var b=$('b-notif'), st=notifState();
@@ -392,6 +510,7 @@ function render(){
 $('l-go').onclick=login;
 ['l-dni','l-nom','l-ape'].forEach(function(id){ $(id).addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); login(); } }); });
 $('b-out').onclick=logout;
+$('b-ntfy').onclick=function(){ ntfySheet(ntfyTopic('f',me.dni),'recibir las alertas de tu familiar'); };
 $('b-notif').onclick=function(){ askNotif(function(r){ paintNotifBtn(); if(r==='granted'){ toast('🔔 Avisos activados'); sysNotify('CuidarT','Vas a recibir avisos aunque tengas esta pestaña en segundo plano.',{always:true}); } else if(r==='denied') toast('Los avisos quedaron bloqueados en el navegador'); }); };
 $('tabs').addEventListener('click',function(e){ var b=e.target.closest&&e.target.closest('.tab'); if(b){ sel=b.getAttribute('data-u'); render(); } });
 setInterval(function(){ if(me) render(); },60000);

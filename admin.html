@@ -3172,6 +3172,97 @@ function sysNotify(title,body,opt){
   }catch(e){ try{ new Notification(title,o); }catch(x){} }
 }
 
+/* ---------- avisos push gratuitos con ntfy.sh + alarma roja con "Ya lo vi" ---------- */
+var NTFY='https://ntfy.sh';
+function ntfyPrefix(){ /* ntfy queda desactivado salvo que se defina CUIDART_NTFY_PREFIX en firebase-config.js */
+  var p=window.CUIDART_NTFY_PREFIX; return (p&&/^[A-Za-z0-9_-]{6,30}$/.test(p))?p:'';
+}
+function ntfyTopic(kind,id){ var p=ntfyPrefix(); return p?(p+'-'+kind+(id?'-'+String(id).replace(/[^A-Za-z0-9_-]/g,''):'')):''; }
+function ntfyBase(page){ try{ return location.origin+location.pathname.replace(/[^\/]*$/,'')+page; }catch(e){ return ''; } }
+function ntfySend(topic,title,msg,prio,tags,page){
+  if(!topic||!window.fetch) return;
+  var o={topic:topic,title:String(title).slice(0,120),message:String(msg||'').slice(0,300),priority:prio||3,tags:tags||[]};
+  if(page){ var c=ntfyBase(page); if(/^https?:/.test(c)) o.click=c; }
+  try{ fetch(NTFY,{method:'POST',body:JSON.stringify(o)}).catch(function(){}); }catch(e){}
+}
+/* sirena (Web Audio) + vibración; se desbloquea con el primer toque del usuario */
+var audCtx=null, sirenT=null;
+function unlockAudio(){
+  try{
+    if(!audCtx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) audCtx=new AC(); }
+    if(audCtx&&audCtx.state==='suspended') audCtx.resume();
+  }catch(e){}
+}
+['pointerdown','touchstart','keydown','click'].forEach(function(ev){ document.addEventListener(ev,unlockAudio,{passive:true}); });
+function sirenStart(){
+  if(sirenT) return; var hi=false;
+  function tone(){
+    hi=!hi;
+    try{
+      if(audCtx&&audCtx.state==='running'){
+        var o=audCtx.createOscillator(), g=audCtx.createGain();
+        o.type='square'; o.frequency.value=hi?960:720; g.gain.value=0.12;
+        o.connect(g); g.connect(audCtx.destination); o.start(); o.stop(audCtx.currentTime+0.42);
+      }
+      if(navigator.vibrate) navigator.vibrate([300,100,300]);
+    }catch(e){}
+  }
+  tone(); sirenT=setInterval(tone,450);
+}
+function sirenStop(){ if(sirenT){ clearInterval(sirenT); sirenT=null; } try{ if(navigator.vibrate) navigator.vibrate(0); }catch(e){} }
+/* pantalla roja a pantalla completa. opts:{id,title,text,onAck} */
+var alarmUI={};
+function alarmShow(o){
+  if(alarmUI[o.id]) return;
+  var d=document.createElement('div'); d.id='alarm-'+o.id.replace(/[^\w-]/g,'');
+  d.setAttribute('data-alarm','1');
+  d.style.cssText='position:fixed;inset:0;z-index:99999;background:#b91c1c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;font-family:Nunito,system-ui,sans-serif;animation:alarmPulse 1s infinite';
+  d.innerHTML='<style>@keyframes alarmPulse{0%,100%{background:#b91c1c}50%{background:#ef4444}}</style>'+
+    '<div style="font-size:84px;line-height:1">🚨</div>'+
+    '<div style="font-size:30px;font-weight:900;line-height:1.15" data-t></div>'+
+    '<div style="font-size:18px;opacity:.95;line-height:1.4;max-width:420px" data-x></div>'+
+    (o.action?'<button data-act style="border:0;background:#16a34a;color:#fff;font-size:22px;font-weight:900;padding:20px 30px;border-radius:20px;cursor:pointer;font-family:inherit;max-width:90vw;box-shadow:0 6px 24px rgba(0,0,0,.35)"></button>':'')+
+    '<button data-ack style="border:0;background:#fff;color:#b91c1c;font-size:24px;font-weight:900;padding:20px 40px;border-radius:20px;cursor:pointer;margin-top:10px;font-family:inherit">✔ YA LO VI</button>'+
+    '<div style="font-size:13px;opacity:.85;max-width:380px">Al tocar “Ya lo vi” se detiene el sonido de esta alarma.</div>';
+  d.querySelector('[data-t]').textContent=o.title; d.querySelector('[data-x]').textContent=o.text||'';
+  d._uid=o.uid;
+  if(o.action){ var ab=d.querySelector('[data-act]'); ab.textContent=o.action.label; ab.onclick=function(){ try{ o.action.fn(); }catch(e){} }; }
+  d.querySelector('[data-ack]').onclick=function(){ alarmHide(o.id); try{ o.onAck&&o.onAck(); }catch(e){} };
+  document.body.appendChild(d); alarmUI[o.id]=d; unlockAudio(); sirenStart();
+}
+function alarmLabel(uid,label){
+  for(var k in alarmUI){ if(alarmUI[k]._uid===uid){ var b=alarmUI[k].querySelector('[data-act]'); if(b) b.textContent=label; } }
+}
+function alarmHide(id){
+  var d=alarmUI[id]; if(d){ try{ d.remove(); }catch(e){} delete alarmUI[id]; }
+  if(!Object.keys(alarmUI).length) sirenStop();
+}
+/* hoja con instrucciones para activar los avisos con la app cerrada */
+function ntfySheet(topic,quien){
+  var m=document.getElementById('ntfy-sheet'); if(m) m.remove();
+  m=document.createElement('div'); m.id='ntfy-sheet';
+  m.style.cssText='position:fixed;inset:0;z-index:99990;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;font-family:Nunito,system-ui,sans-serif';
+  var ok=!!topic;
+  m.innerHTML='<div style="background:#fff;color:#0f1f35;border-radius:20px;max-width:420px;width:100%;padding:22px;max-height:92vh;overflow:auto">'+
+    '<div style="font-size:20px;font-weight:900;margin-bottom:6px">🔔 Avisos con la app cerrada</div>'+
+    '<div style="font-size:14px;line-height:1.5;color:#3a5068;margin-bottom:12px">Para '+(quien||'recibir alertas')+' aunque esta página esté cerrada, usá la app gratuita <b>ntfy</b>:</div>'+
+    (ok?'<ol style="font-size:14px;line-height:1.55;padding-left:20px;margin-bottom:12px">'+
+      '<li>Instalá <b>ntfy</b> (gratis): <a href="https://apps.apple.com/app/id1625396347" target="_blank" rel="noopener" style="color:#1a6bc4;font-weight:800">iPhone</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener" style="color:#1a6bc4;font-weight:800">Android</a></li>'+
+      '<li>Abrila, tocá <b>+</b> y pegá este nombre de tema (dejá el servidor ntfy.sh):</li></ol>'+
+      '<div style="background:#e8f2fd;border:2px dashed #93c5fd;border-radius:14px;padding:12px;text-align:center;font-weight:900;font-size:15px;word-break:break-all;color:#1d4ed8" id="nt-topic"></div>'+
+      '<button id="nt-copy" style="margin-top:8px;width:100%;border:0;background:#1a6bc4;color:#fff;border-radius:12px;padding:12px;font-weight:800;font-size:15px;cursor:pointer">Copiar nombre del tema</button>'+
+      '<div style="font-size:12.5px;color:#7a8ca3;line-height:1.5;margin-top:12px">Después aceptá las notificaciones de ntfy. Las alertas graves (caída, emergencia) se repiten cada 12 segundos hasta que alguien toque “Ya lo vi”. Este tema es solo para demo: no uses datos reales.</div>'
+     :'<div style="font-size:14px;color:#b91c1c">Falta configurar Firebase en firebase-config.js.</div>')+
+    '<button id="nt-close" style="margin-top:12px;width:100%;border:0;background:#f1f5f9;color:#3a5068;border-radius:12px;padding:12px;font-weight:800;font-size:15px;cursor:pointer">Cerrar</button></div>';
+  document.body.appendChild(m);
+  if(ok) m.querySelector('#nt-topic').textContent=topic;
+  m.querySelector('#nt-close').onclick=function(){ m.remove(); };
+  var c=m.querySelector('#nt-copy');
+  if(c) c.onclick=function(){ try{ navigator.clipboard.writeText(topic).then(function(){ c.textContent='¡Copiado! ✅'; }); }catch(e){ c.textContent='Copialo a mano'; } };
+}
+window.alarmLabel=alarmLabel; window.ntfyTopic=ntfyTopic; window.ntfySheet=ntfySheet;
+
+window.askNotif=askNotif; window.sysNotify=sysNotify; window.ntfyCentral=function(){ ntfySheet(ntfyTopic('central'),'recibir las alertas de la central'); };
 /* ---------- PIN ---------- */
 window.pinCheck=function(){
   var pin=String(window.CUIDART_ADMIN_PIN||'2026');
@@ -3219,7 +3310,7 @@ function applyData(p,d){
   if(pf.cob) p.coverage=esc(pf.cob);
   if(pf.alerg) p.allergies=esc(pf.alerg);
   if(pf.dx) p.dx=esc(pf.dx);
-  p.meds=d.meds||{}; p.medsRes=d.medsRes||null; p.acts=d.acts||{};
+  p.meds=d.meds||{}; p.medsRes=d.medsRes||null; p.acts=d.acts||{}; p.fam=d.familia||{};
 }
 function addPatient(uid,d){
   if(!d||!d.nombre||appPatients[uid]) return;
@@ -3368,6 +3459,7 @@ function onEvent(snap){
     if(loaded){ showToast('🚨 CAÍDA · '+np.name+' sufrió una caída','danger'); beep(); sysNotify('🚨 CAÍDA · '+np.name,'Avisó que sufrió una caída',{always:true,sticky:true,tag:'caida-'+e.uid}); }
   }
   if(e.tipo==='caida_cancelada'){
+    (fallAl[e.uid]||[]).forEach(function(i){ alarmHide(i); });
     alerts.forEach(function(a){ if(a.patient===np&&/Caída/.test(a.type)) a.resolved=true; });
     if(loaded) showToast('ℹ️ '+np.name+' canceló el aviso de caída','info');
   }
@@ -3377,7 +3469,54 @@ function onEvent(snap){
     if(loaded){ showToast('⚠️ '+np.name+': '+esc(trunc(e.texto,60)),crit?'danger':'warning'); if(crit) beep();
       sysNotify((crit?'🚨 ':'⚠️ ')+np.name,String(e.texto||'Signo vital fuera de rango').slice(0,100),{always:crit,tag:'vit-'+e.uid+'-'+e.variable}); }
   }
+  if((e.tipo==='caida'||e.tipo==='emergencia')&&e.alarma&&Date.now()-t<10*60000) adminAlarm(e,np,t);
   if(loaded){ renderFeed(); softRefresh(); }
+}
+var alarmsSeen={}, fallAl={};
+window.emergCall=function(uid,aid,ack,wait){
+  try{ ack(); }catch(x){} alarmHide(aid);
+  if(ringing[uid]){ acceptCall(uid); return; }
+  function go(){
+    var i=-1; chatConvs.forEach(function(c,k){ if(c.uid===uid) i=k; });
+    if(i<0){ showToast('No se encontró al paciente','warning'); return; }
+    navigate('mensajeria'); currentChat=i; loadChat(i); startVideoCall();
+  }
+  if(!wait){ go(); return; }
+  showToast('Conectando con el paciente…','info'); var n=0;
+  var iv=setInterval(function(){ n++; if(ringing[uid]){ clearInterval(iv); acceptCall(uid); } else if(n>=12){ clearInterval(iv); go(); } },500);
+};
+function unesc(s){ return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&'); }
+function adminAlarm(e,np,t){
+  var id=String(e.alarma); if(!/^[-\w]{1,40}$/.test(id)||alarmsSeen[id]) return; alarmsSeen[id]=1;
+  var ref=DB.ref('alarmas/'+id), st={}, shown=false, drv=null, nm=unesc(np.name), fall=e.tipo==='caida';
+  function ack(){ ref.child('ack/central').set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }
+  function show(){
+    if(shown) return; shown=true;
+    alarmShow({id:id,uid:e.uid,title:(fall?'CAÍDA · ':'EMERGENCIA · ')+nm,
+      text:(fall?'Informó que sufrió una caída.':'¡Pidió ayuda ahora! Está llamando por videollamada.')+' Contactalo/a de inmediato.',
+      onAck:ack,action:{label:ringing[e.uid]?'📹 ATENDER VIDEOLLAMADA YA':'📹 VIDEOLLAMADA CON '+nm.toUpperCase(),fn:function(){ emergCall(e.uid,id,ack,!fall); }}});
+  }
+  if(fall){ (fallAl[e.uid]=fallAl[e.uid]||[]).push(id); }
+  var h=function(s){
+    st=s.val()||{};
+    if(st.cancel||Date.now()-t>10*60000){ done(); return; }
+    if(st.ack&&st.ack.central){ alarmHide(id); return; }
+    show();
+  };
+  function done(){ clearInterval(drv); try{ ref.off('value',h); }catch(x){} alarmHide(id); }
+  /* se muestra aunque la lectura de "alarmas" falle (reglas viejas): no depende de eso */
+  ref.once('value').then(function(s){ var v=s.val()||{}; if(!(v.cancel||(v.ack&&v.ack.central))) show(); },show);
+  ref.on('value',h,function(){});
+  /* respaldo: si el celular del paciente dejó de reenviar, la central sigue avisando a los familiares */
+  drv=setInterval(function(){
+    if(st.cancel||Date.now()-t>10*60000){ done(); return; }
+    if(Date.now()-(Number(st.hb)||Number(st.ts)||t)<30000) return;
+    var fam=np.fam||{};
+    Object.keys(fam).forEach(function(d){
+      if(st.ack&&st.ack['f'+d]) return;
+      ntfySend(ntfyTopic('f',d),'🚨 '+(fall?'CAÍDA':'EMERGENCIA')+' · '+nm,(fall?'Sufrió una caída.':'Pidió ayuda ahora.')+' Abrí el portal y tocá “Ya lo vi”.',5,['rotating_light'],'familia.html');
+    });
+  },15000);
 }
 
 /* ---------- refrescos ---------- */
@@ -3463,6 +3602,7 @@ window.openConfig=function(){
     (st==='default'?'<button class="btn btn-primary btn-sm" onclick="askNotif(function(){openConfig()})"><i class="bi bi-bell"></i> Activar notificaciones</button>':'')+
     (st==='granted'?'<button class="btn btn-ghost btn-sm" onclick="sysNotify(\'CuidarT\',\'Así se verá un aviso 🔔\',{always:true})"><i class="bi bi-bell"></i> Probar aviso</button>':'')+
     (st==='denied'?'<div style="font-size:12px;color:var(--warning)">Habilitalas desde el candado de la barra de direcciones → Notificaciones → Permitir.</div>':'')+'</div>'+
+    (ntfyPrefix()?'<div style="margin-bottom:14px"><div style="font-weight:700;font-size:13px">Avisos con la página cerrada</div><div style="font-size:12px;color:var(--text-muted);margin:3px 0 8px">Alertas push gratuitas en tu celular con la app ntfy (caídas, emergencias, mensajes).</div><button class="btn btn-ghost btn-sm" onclick="ntfyCentral()"><i class="bi bi-phone-vibrate"></i> Configurar avisos en el celular</button></div>':'')+
     '<div style="margin-bottom:14px;font-size:12px;color:var(--text-muted)"><b style="color:var(--text-primary)">PIN de acceso:</b> se cambia en <code>firebase-config.js</code> (CUIDART_ADMIN_PIN).</div>'+
     '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-ghost btn-sm" onclick="resetDemo()"><i class="bi bi-arrow-counterclockwise"></i> Reiniciar demo</button><button class="btn btn-primary btn-sm" onclick="document.getElementById(\'cfg-modal\').style.display=\'none\'">Cerrar</button></div></div>';
   m.style.display='flex';
@@ -3517,6 +3657,7 @@ window.sendChatMsg=function(){
     DB.ref('chats/'+conv.uid).push({de:'enfermeria',texto:text,ts:firebase.database.ServerValue.TIMESTAMP})
       .catch(function(){ showToast('No se pudo enviar el mensaje','danger'); });
     DB.ref('eventos').push({uid:conv.uid,tipo:'mensaje',de:'enfermeria',texto:text,ts:firebase.database.ServerValue.TIMESTAMP});
+    ntfySend(ntfyTopic('p',conv.uid),'💬 Enfermería · CuidarT',text,3,['speech_balloon'],'index.html');
   } else {
     conv.messages.push({from:'nurse',text:esc(text),time:hm()});
     window.loadChat(currentChat);
@@ -3773,6 +3914,7 @@ function renderRings(){
       '<button class="btn btn-primary btn-sm" data-act="acc" data-u="'+esc(u)+'">Atender</button>'+
       '<button class="btn btn-ghost btn-sm" data-act="rej" data-u="'+esc(u)+'">Rechazar</button></div>';
   }).join('');
+  ids.forEach(function(u){ alarmLabel(u,'📹 ATENDER VIDEOLLAMADA YA'); });
   box.style.display=ids.length?'flex':'none';
   if(ids.length&&!ringInt){ ringInt=setInterval(beep,2200); beep(); }
   else if(!ids.length&&ringInt){ clearInterval(ringInt); ringInt=null; }
@@ -3837,6 +3979,7 @@ window.startVideoCall=function(){
   if(sess){ showToast('Ya estás en una llamada','warning'); return; }
   if(!conv.patient.online){ showToast(conv.patient.name+' está desconectado/a en este momento','warning'); return; }
   openCall(conv.uid,'Llamando…');
+  ntfySend(ntfyTopic('p',conv.uid),'📞 Llamada de la central','Abrí la app de CuidarT para atender.',5,['telephone_receiver'],'index.html');
   sess=new CallSession(DB,conv.uid,true,cHooks());
   sess.start({de:'central',nombre:'Central de monitoreo'}).catch(function(e){ closeCall(); showToast(callErr(e),'danger'); });
 };
