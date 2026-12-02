@@ -247,6 +247,13 @@ function sirenStop(){ if(sirenT){ clearInterval(sirenT); sirenT=null; } try{ if(
 var alarmUI={};
 function alarmShow(o){
   if(alarmUI[o.id]) return;
+  /* ya hay una alerta en pantalla para este paciente: no se apilan más (solo se sube de caída a emergencia) */
+  for(var k in alarmUI){ if(o.uid&&alarmUI[k]._uid===o.uid){
+    if(/^EMERGENCIA/.test(o.title)&&!/^EMERGENCIA/.test(alarmUI[k].querySelector('[data-t]').textContent)){
+      alarmUI[k].querySelector('[data-t]').textContent=o.title; alarmUI[k].querySelector('[data-x]').textContent=o.text||'';
+    }
+    return;
+  } }
   var d=document.createElement('div'); d.id='alarm-'+o.id.replace(/[^\w-]/g,'');
   d.setAttribute('data-alarm','1');
   d.style.cssText='position:fixed;inset:0;z-index:99999;background:#b91c1c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;font-family:Nunito,system-ui,sans-serif;animation:alarmPulse 1s infinite';
@@ -406,19 +413,20 @@ function onEvent(s){
   sysNotify('CuidarT · '+who,inf.i+' '+inf.x,{always:inf.lv===2,tag:'ev-'+e.tipo+'-'+e.uid,sticky:inf.lv===2});
   render();
 }
-var alarmsSeen={}, fallAl={};
+var alarmsSeen={}, fallAl={}, uidAl={};
 function tryAlarm(x){
   var e=x.e; if((e.tipo!=='caida'&&e.tipo!=='emergencia')||!e.alarma||!me||!linked[e.uid]||!pdata[e.uid]) return;
   if(Date.now()-x.t>10*60000) return;
   var id=String(e.alarma); if(!/^[-\w]{1,40}$/.test(id)||alarmsSeen[id]) return; alarmsSeen[id]=1;
   var who='f'+me.dni, ref=DB.ref('alarmas/'+id), fall=e.tipo==='caida', nm=pname(e.uid), shown=false;
   (fallAl[e.uid]=fallAl[e.uid]||[]);
+  (uidAl[e.uid]=uidAl[e.uid]||[]).push(id);
   if(fall) fallAl[e.uid].push(id);
   function show(){
     if(shown) return; shown=true;
     alarmShow({id:id,uid:e.uid,title:(fall?'CAÍDA · ':'EMERGENCIA · ')+nm,
       text:(fall?'Avisó que sufrió una caída.':'¡Pidió ayuda ahora!')+' Comunicate con '+first(e.uid)+' de inmediato.',
-      onAck:function(){ ref.child('ack/'+who).set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }});
+      onAck:function(){ uidAl[e.uid].forEach(function(i){ DB.ref('alarmas/'+i+'/ack/'+who).set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }); }});
   }
   var h=function(s){
     var st=s.val()||{};

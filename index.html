@@ -567,8 +567,8 @@ body.a11y-contrast .t-small{color:#1e293b !important;font-weight:700}
           <button id="fall-btn" class="btn-big" onclick="vcFall()" style="font-size:18px;padding:16px 18px;border-radius:18px;background:linear-gradient(135deg,#f97316,#ea580c);color:#fff;margin-bottom:10px;box-shadow:0 4px 16px rgba(234,88,12,0.35)">
             <svg width="40" height="40" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="45" cy="15" r="6" fill="#fff"/><path d="M40 23 L27 38"/><path d="M38 27 L53 33"/><path d="M33 31 L19 26"/><path d="M27 38 L13 50"/><path d="M27 38 L40 53"/><path d="M5 58 H59" stroke-width="3"/><path d="M52 6 l4 -3 M56 14 l5 -1" stroke-width="3"/></svg>
             <div style="text-align:left;line-height:1.2">
-              <div style="font-size:18px;font-family:'Nunito',sans-serif;font-weight:900">Sufrí una caída</div>
-              <div style="font-size:11px;font-weight:600;opacity:0.9">Avisar a enfermería y a mi familia</div>
+              <div style="font-size:18px;font-family:'Nunito',sans-serif;font-weight:900">Simular caída</div>
+              <div style="font-size:11px;font-weight:600;opacity:0.9">Simula que el dispositivo detectó una caída</div>
             </div>
           </button>
           <button class="btn-big" onclick="goTo('chat')" style="font-size:17px;padding:18px;border-radius:18px;background:var(--blue);color:#fff;box-shadow:0 4px 16px rgba(26,107,196,0.3)">
@@ -908,10 +908,6 @@ body.a11y-contrast .t-small{color:#1e293b !important;font-weight:700}
             <button class="vc-ctrl" id="vc-cam" style="background:var(--gray-100);color:var(--text)" onclick="vcCamTog()"><i class="bi bi-camera-video-fill"></i></button>
             <button class="vc-ctrl" style="background:var(--red);color:#fff;width:60px;height:60px" onclick="vcHang()"><i class="bi bi-telephone-x-fill"></i></button>
           </div>
-
-          <button class="btn-big btn-red mt-16" onclick="showToast('🚨 Alerta de emergencia enviada')">
-            <i class="bi bi-exclamation-octagon-fill"></i> Necesito ayuda ahora
-          </button>
         </div>
         <div style="height:20px"></div>
       </div><!-- /video -->
@@ -1358,7 +1354,7 @@ body.a11y-contrast .t-small{color:#1e293b !important;font-weight:700}
     <svg width="96" height="96" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="45" cy="15" r="6" fill="#fff"/><path d="M40 23 L27 38"/><path d="M38 27 L53 33"/><path d="M33 31 L19 26"/><path d="M27 38 L13 50"/><path d="M27 38 L40 53"/><path d="M5 58 H59" stroke-width="3"/><path d="M52 6 l4 -3 M56 14 l5 -1" stroke-width="3"/></svg>
     <div style="font-family:'Nunito',sans-serif;font-size:26px;font-weight:900">Aviso de caída enviado</div>
     <div style="font-size:15px;line-height:1.5;opacity:.95">Enfermería y tu familia ya fueron avisados.<br>Quedate tranquilo/a y, si podés, no te muevas hasta que llegue ayuda.</div>
-    <button class="btn-big" onclick="vcFallHelp()" style="background:#fff;color:#b91c1c;margin-top:8px"><i class="bi bi-exclamation-octagon-fill"></i> Necesito ayuda ahora</button>
+    <button class="btn-big" onclick="vcFallHelp()" style="background:#fff;color:#b91c1c;margin-top:8px"><i class="bi bi-camera-video-fill"></i> Iniciar videollamada</button>
     <button class="btn-big" onclick="vcFallClose()" style="background:rgba(255,255,255,.2);color:#fff;border:2px solid rgba(255,255,255,.5)">Entendido</button>
     <button onclick="vcFallCancel()" style="background:none;border:0;color:rgba(255,255,255,.9);text-decoration:underline;font-size:14px;margin-top:4px;cursor:pointer">Fue un error, cancelar el aviso</button>
   </div>
@@ -2145,6 +2141,13 @@ function sirenStop(){ if(sirenT){ clearInterval(sirenT); sirenT=null; } try{ if(
 var alarmUI={};
 function alarmShow(o){
   if(alarmUI[o.id]) return;
+  /* ya hay una alerta en pantalla para este paciente: no se apilan más (solo se sube de caída a emergencia) */
+  for(var k in alarmUI){ if(o.uid&&alarmUI[k]._uid===o.uid){
+    if(/^EMERGENCIA/.test(o.title)&&!/^EMERGENCIA/.test(alarmUI[k].querySelector('[data-t]').textContent)){
+      alarmUI[k].querySelector('[data-t]').textContent=o.title; alarmUI[k].querySelector('[data-x]').textContent=o.text||'';
+    }
+    return;
+  } }
   var d=document.createElement('div'); d.id='alarm-'+o.id.replace(/[^\w-]/g,'');
   d.setAttribute('data-alarm','1');
   d.style.cssText='position:fixed;inset:0;z-index:99999;background:#b91c1c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;font-family:Nunito,system-ui,sans-serif;animation:alarmPulse 1s infinite';
@@ -2845,7 +2848,7 @@ function famWatch(){
   });
 }
 
-/* ---------- botón "Sufrí una caída" ---------- */
+/* ---------- botón "Simular caída" ---------- */
 window.vcFall=function(){
   S.alertUntil=Date.now()+15*60000; saveS();
   evento('caida',{texto:'Sufrió una caída'});
@@ -2858,7 +2861,7 @@ window.vcFallCancel=function(){
 };
 window.vcFallHelp=function(){
   $('fall-overlay').style.display='none';
-  if(window.confirmEmergency) window.confirmEmergency();
+  goTo('video'); if(window.vcCall) window.vcCall();
 };
 window.vcFallClose=function(){ $('fall-overlay').style.display='none'; };
 

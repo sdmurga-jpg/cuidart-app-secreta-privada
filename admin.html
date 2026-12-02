@@ -3214,6 +3214,13 @@ function sirenStop(){ if(sirenT){ clearInterval(sirenT); sirenT=null; } try{ if(
 var alarmUI={};
 function alarmShow(o){
   if(alarmUI[o.id]) return;
+  /* ya hay una alerta en pantalla para este paciente: no se apilan más (solo se sube de caída a emergencia) */
+  for(var k in alarmUI){ if(o.uid&&alarmUI[k]._uid===o.uid){
+    if(/^EMERGENCIA/.test(o.title)&&!/^EMERGENCIA/.test(alarmUI[k].querySelector('[data-t]').textContent)){
+      alarmUI[k].querySelector('[data-t]').textContent=o.title; alarmUI[k].querySelector('[data-x]').textContent=o.text||'';
+    }
+    return;
+  } }
   var d=document.createElement('div'); d.id='alarm-'+o.id.replace(/[^\w-]/g,'');
   d.setAttribute('data-alarm','1');
   d.style.cssText='position:fixed;inset:0;z-index:99999;background:#b91c1c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center;font-family:Nunito,system-ui,sans-serif;animation:alarmPulse 1s infinite';
@@ -3472,7 +3479,7 @@ function onEvent(snap){
   if((e.tipo==='caida'||e.tipo==='emergencia')&&e.alarma&&Date.now()-t<10*60000) adminAlarm(e,np,t);
   if(loaded){ renderFeed(); softRefresh(); }
 }
-var alarmsSeen={}, fallAl={};
+var alarmsSeen={}, fallAl={}, uidAl={};
 window.emergCall=function(uid,aid,ack,wait){
   try{ ack(); }catch(x){} alarmHide(aid);
   if(ringing[uid]){ acceptCall(uid); return; }
@@ -3489,7 +3496,8 @@ function unesc(s){ return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>'
 function adminAlarm(e,np,t){
   var id=String(e.alarma); if(!/^[-\w]{1,40}$/.test(id)||alarmsSeen[id]) return; alarmsSeen[id]=1;
   var ref=DB.ref('alarmas/'+id), st={}, shown=false, drv=null, nm=unesc(np.name), fall=e.tipo==='caida';
-  function ack(){ ref.child('ack/central').set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }
+  (uidAl[e.uid]=uidAl[e.uid]||[]).push(id);
+  function ack(){ uidAl[e.uid].forEach(function(i){ DB.ref('alarmas/'+i+'/ack/central').set(firebase.database.ServerValue.TIMESTAMP).catch(function(){}); }); }
   function show(){
     if(shown) return; shown=true;
     alarmShow({id:id,uid:e.uid,title:(fall?'CAÍDA · ':'EMERGENCIA · ')+nm,
