@@ -2852,8 +2852,8 @@ function famWatch(){
 window.vcFall=function(){
   S.alertUntil=Date.now()+15*60000; saveS();
   evento('caida',{texto:'Sufrió una caída'});
-  $('fall-overlay').style.display='flex';
   renderHome(); syncSoon();
+  goTo('video'); if(window.vcCall) window.vcCall();   /* sin confirmaciones: arranca la videollamada al instante */
 };
 window.vcFallCancel=function(){
   S.alertUntil=0; saveS(); cancelAlarm(); evento('caida_cancelada',{texto:'Canceló el aviso de caída (fue un error)'});
